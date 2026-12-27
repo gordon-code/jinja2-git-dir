@@ -3,5 +3,37 @@
   "description": [
     "Managed by khepri-deps/renovate — global config provides weekly Monday schedule, 14-day release cooldown, and vulnerability alert bypass."
   ],
-  "rangeStrategy": "widen"
+  "rangeStrategy": "widen",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update the uv version in publish.yaml together with its checksum",
+      "managerFilePatterns": ["/^\\.github/workflows/publish\\.yaml$/"],
+      "matchStrings": ["version: \"(?<currentValue>[^\"]+)\"\\s+checksum: \"(?<currentDigest>[a-f0-9]{64})\""],
+      "depNameTemplate": "astral-sh/uv",
+      "datasourceTemplate": "github-release-attachments"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "The verify action has its own tags, such as verify/v0.5.1, which Renovate otherwise takes for branches",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["github/gh-actions-lock"],
+      "overrideDatasource": "github-tags",
+      "versioning": "regex:^verify/v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      "description": "The custom manager above updates this version, because the built-in one leaves the checksum behind",
+      "matchManagers": ["github-actions"],
+      "matchFileNames": [".github/workflows/publish.yaml"],
+      "matchPackageNames": ["astral-sh/uv"],
+      "enabled": false
+    },
+    {
+      "description": "No pull request check runs publish.yaml, so a person merges its uv updates",
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["astral-sh/uv"],
+      "automerge": false
+    }
+  ]
 }

@@ -100,11 +100,11 @@ _tasks:
 
 - Use [`cog commit`](https://docs.cocogitto.io/guide/commit.html) for [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/)
 -- `cog commit -a feat "new thing"`
+- Run [`gh actions-lock`](https://github.com/github/gh-actions-lock) after changing a `uses:` line in a workflow, and commit `.github/workflows/actions.lock` with it
 - Use [`cog bump`](https://docs.cocogitto.io/guide/bump.html) for [SemVer versioning](https://semver.org)
 -- `cog bump --auto`
 - Use [`hatch build`](https://hatch.pypa.io/dev/cli/reference/#hatch-build) for building new package releases _after_ the repo version has been bumped
 -- `uvx hatch build`
-- Use [`hatch publish`](https://hatch.pypa.io/dev/cli/reference/#hatch-publish) to push the new package to PyPI
--- `uvx hatch publish`
+- Publish a GitHub release to push the new package to PyPI. The Publish workflow builds, signs and uploads it
 - Bump the nixpkgs release to the new version
 -- https://github.com/NixOS/nixpkgs/blob/master/pkgs/development/python-modules/jinja2-git-dir/default.nix

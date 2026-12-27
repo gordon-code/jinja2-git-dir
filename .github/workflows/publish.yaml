@@ -15,11 +15,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: astral-sh/setup-uv@v10.4.2
 
       - name: Build sdist and wheel
         run: make build
@@ -27,12 +28,12 @@ jobs:
       - name: Generate checksums
         run: cd dist && sha256sum ./* > ../checksums.sha256
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: dist
           path: dist/
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: checksums
           path: checksums.sha256
@@ -47,21 +48,33 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: dist
           path: dist/
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: checksums
 
       - name: Verify checksums
         run: cd dist && sha256sum -c ../checksums.sha256
 
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
-          repository-url: https://test.pypi.org/legacy/
+          # Keep the checksum right below the version. Renovate matches them as a pair.
+          version: "0.13.15"
+          checksum: "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
+          require-checksums: true
+          enable-cache: false
+
+      # "always" fails rather than uploading a file unsigned. uv signs and uploads one file at a time,
+      # so if this fails partway, rerun only this job. A new build could produce different files.
+      - name: Publish with attestations
+        run: >-
+          uv publish --no-config --publish-url https://test.pypi.org/legacy/
+          --trusted-publishing always
+          --attestations always --preview-features pypi-attestations
 
   publish-pypi:
     name: Publish to PyPI
@@ -73,16 +86,29 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: dist
           path: dist/
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: checksums
 
       - name: Verify checksums
         run: cd dist && sha256sum -c ../checksums.sha256
 
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          # Keep the checksum right below the version. Renovate matches them as a pair.
+          version: "0.13.15"
+          checksum: "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
+          require-checksums: true
+          enable-cache: false
+
+      # If this fails partway, see the note in publish-testpypi.
+      - name: Publish with attestations
+        run: >-
+          uv publish --no-config --publish-url https://upload.pypi.org/legacy/
+          --trusted-publishing always
+          --attestations always --preview-features pypi-attestations
