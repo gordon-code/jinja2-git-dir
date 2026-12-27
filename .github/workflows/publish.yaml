@@ -103,8 +103,7 @@ jobs:
           require-checksums: true
           enable-cache: false
 
-      # "always" fails rather than uploading a file unsigned. uv signs and uploads one file at a time,
-      # so if this fails partway, rerun only this job. A new build could produce different files.
+      # If this fails partway, see the note in publish-testpypi.
       - name: Publish with attestations
         run: >-
           uv publish --no-config --publish-url https://upload.pypi.org/legacy/

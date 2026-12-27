@@ -53,3 +53,5 @@ jobs:
           persist-credentials: false
 
       - uses: github/gh-actions-lock@verify/v0.5.1
+        with:
+          args: --verify --fail-on-warning

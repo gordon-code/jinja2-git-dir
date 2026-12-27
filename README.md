@@ -100,6 +100,7 @@ _tasks:
 
 - Use [`cog commit`](https://docs.cocogitto.io/guide/commit.html) for [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/)
 -- `cog commit -a feat "new thing"`
+- Run [`gh actions-lock`](https://github.com/github/gh-actions-lock) after changing a `uses:` line in a workflow, and commit `.github/workflows/actions.lock` with it
 - Use [`cog bump`](https://docs.cocogitto.io/guide/bump.html) for [SemVer versioning](https://semver.org)
 -- `cog bump --auto`
 - Use [`hatch build`](https://hatch.pypa.io/dev/cli/reference/#hatch-build) for building new package releases _after_ the repo version has been bumped
