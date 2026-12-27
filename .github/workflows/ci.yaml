@@ -21,11 +21,13 @@ jobs:
       matrix:
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
 
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
+
+      - uses: gordon-code/.github/actions/lockdown-runner@v0.0.1
 
       - name: Install dependencies
         run: uv sync --locked
@@ -38,3 +40,14 @@ jobs:
 
       - name: Test
         run: make test
+
+  actions-lock:
+    name: actions.lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: github/gh-actions-lock@verify/v0.5.1
