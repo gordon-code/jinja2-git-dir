@@ -106,6 +106,5 @@ _tasks:
 - Use [`hatch build`](https://hatch.pypa.io/dev/cli/reference/#hatch-build) for building new package releases _after_ the repo version has been bumped
 -- `uvx hatch build`
 - Publish a GitHub release to push the new package to PyPI. The Publish workflow builds, signs and uploads it
--- `make release`
 - Bump the nixpkgs release to the new version
 -- https://github.com/NixOS/nixpkgs/blob/master/pkgs/development/python-modules/jinja2-git-dir/default.nix
