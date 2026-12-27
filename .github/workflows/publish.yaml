@@ -18,6 +18,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@v10.4.2
 
@@ -61,6 +62,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@v10.4.2
         with:
+          # Keep the checksum right below the version. Renovate matches them as a pair.
           version: "0.13.15"
           checksum: "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
           require-checksums: true
@@ -98,6 +100,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@v10.4.2
         with:
+          # Keep the checksum right below the version. Renovate matches them as a pair.
           version: "0.13.15"
           checksum: "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
           require-checksums: true
