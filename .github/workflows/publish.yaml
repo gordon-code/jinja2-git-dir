@@ -62,11 +62,17 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.15"
+          checksum: "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
+          require-checksums: true
           enable-cache: false
 
-      # "always" stops the upload if uv can't sign. uv still calls signing a preview feature.
+      # "always" fails rather than uploading a file unsigned. uv signs and uploads one file at a time,
+      # so if this fails partway, rerun only this job. A new build could produce different files.
       - name: Publish with attestations
-        run: uv publish --trusted-publishing always --attestations always --preview-features pypi-attestations --publish-url https://test.pypi.org/legacy/
+        run: >-
+          uv publish --no-config --publish-url https://test.pypi.org/legacy/
+          --trusted-publishing always
+          --attestations always --preview-features pypi-attestations
 
   publish-pypi:
     name: Publish to PyPI
@@ -93,8 +99,14 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.15"
+          checksum: "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab"
+          require-checksums: true
           enable-cache: false
 
-      # "always" stops the upload if uv can't sign. uv still calls signing a preview feature.
+      # "always" fails rather than uploading a file unsigned. uv signs and uploads one file at a time,
+      # so if this fails partway, rerun only this job. A new build could produce different files.
       - name: Publish with attestations
-        run: uv publish --trusted-publishing always --attestations always --preview-features pypi-attestations
+        run: >-
+          uv publish --no-config --publish-url https://upload.pypi.org/legacy/
+          --trusted-publishing always
+          --attestations always --preview-features pypi-attestations
