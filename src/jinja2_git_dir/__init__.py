@@ -68,32 +68,26 @@ def _ls_remote_default_branch(resolved_path: str, remote: str) -> str:
     url = raw_url.strip() if raw_url else ""
     if not url or url == remote:
         return ""
+    # Relative remote URLs resolve from the worktree root (or bare repo dir).
+    toplevel = _run_git_command_at_path(resolved_path, ["rev-parse", "--show-toplevel"])
+    ls_remote_dir = toplevel.strip() if toplevel else resolved_path
+    # Pass the resolved URL with GIT_DIR=os.devnull so the repository's `.git/config`
+    # is never read (blocking repo-controlled sshCommand, credential.helper, core.gitProxy,
+    # uploadpack, etc.) while preserving the user's global and system git config.
     opts = [
-        "-c",
-        "core.sshCommand=ssh -o BatchMode=yes -o ConnectTimeout=5",
-        "-c",
-        "credential.helper=",
-        "-c",
-        "core.askPass=",
         "-c",
         "protocol.ext.allow=never",
         "ls-remote",
         "--symref",
         "--upload-pack=git-upload-pack",
         "--",
-        remote,
+        url,
         "HEAD",
     ]
     result = _run_git_command_at_path(
-        resolved_path,
+        ls_remote_dir,
         opts,
-        env_overrides={
-            "GIT_ALLOW_PROTOCOL": _ALLOWED_GIT_PROTOCOLS,
-            "GIT_PROXY_COMMAND": "",
-            "GIT_ASKPASS": "",
-            "SSH_ASKPASS": "",
-            "SSH_ASKPASS_REQUIRE": "never",
-        },
+        env_overrides={"GIT_ALLOW_PROTOCOL": _ALLOWED_GIT_PROTOCOLS, "GIT_DIR": os.devnull},
     )
     return _parse_ls_remote_symref(result) if result else ""
 

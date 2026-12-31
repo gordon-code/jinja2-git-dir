@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import http.server
 import os
 import shutil
 import subprocess
+import threading
 from inspect import getsourcefile
 from pathlib import Path
 from typing import NoReturn
@@ -13,12 +15,6 @@ from jinja2 import Environment
 project_root_path = Path(getsourcefile(lambda: 0)).resolve().parent.parent
 
 _LS_REMOTE_HARDENING = (
-    "-c",
-    "core.sshCommand=ssh -o BatchMode=yes -o ConnectTimeout=5",
-    "-c",
-    "credential.helper=",
-    "-c",
-    "core.askPass=",
     "-c",
     "protocol.ext.allow=never",
     "ls-remote",
@@ -130,7 +126,11 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
             {
                 ("rev-parse", "--is-inside-work-tree"): "true",
                 ("remote", "get-url", "--", "upstream"): "https://example.com/repo.git\n",
-                (*_LS_REMOTE_HARDENING, "upstream", "HEAD"): "ref: refs/heads/master\tHEAD\nabc123\tHEAD\n",
+                (
+                    *_LS_REMOTE_HARDENING,
+                    "https://example.com/repo.git",
+                    "HEAD",
+                ): "ref: refs/heads/master\tHEAD\nabc123\tHEAD\n",
             },
             "master",
         ),
@@ -140,7 +140,11 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
             {
                 ("rev-parse", "--is-inside-work-tree"): "true",
                 ("remote", "get-url", "--", "origin"): "https://example.com/repo.git\n",
-                (*_LS_REMOTE_HARDENING, "origin", "HEAD"): "ref: refs/heads/trunk\tHEAD\nabc123\tHEAD\n",
+                (
+                    *_LS_REMOTE_HARDENING,
+                    "https://example.com/repo.git",
+                    "HEAD",
+                ): "ref: refs/heads/trunk\tHEAD\nabc123\tHEAD\n",
             },
             "trunk",
         ),
@@ -151,7 +155,7 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
                 ("rev-parse", "--is-inside-work-tree"): "true",
                 ("remote", "get-url", "--", "upstream"): "https://example.com/up.git\n",
                 ("remote", "get-url", "--", "origin"): "https://example.com/fork.git\n",
-                (*_LS_REMOTE_HARDENING, "origin", "HEAD"): "ref: refs/heads/trunk\tHEAD\n",
+                (*_LS_REMOTE_HARDENING, "https://example.com/fork.git", "HEAD"): "ref: refs/heads/trunk\tHEAD\n",
             },
             "trunk",
         ),
@@ -189,8 +193,8 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
                 ("rev-parse", "--is-inside-work-tree"): "true",
                 ("remote", "get-url", "--", "upstream"): "https://example.com/up.git\n",
                 ("remote", "get-url", "--", "origin"): "https://example.com/fork.git\n",
-                (*_LS_REMOTE_HARDENING, "upstream", "HEAD"): "ref: refs/heads/develop\tHEAD\n",
-                (*_LS_REMOTE_HARDENING, "origin", "HEAD"): "ref: refs/heads/trunk\tHEAD\n",
+                (*_LS_REMOTE_HARDENING, "https://example.com/up.git", "HEAD"): "ref: refs/heads/develop\tHEAD\n",
+                (*_LS_REMOTE_HARDENING, "https://example.com/fork.git", "HEAD"): "ref: refs/heads/trunk\tHEAD\n",
             },
             "develop",
         ),
@@ -202,7 +206,7 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
                 ("symbolic-ref", "refs/remotes/upstream/HEAD"): "refs/tags/v1.0\n",
                 ("symbolic-ref", "refs/remotes/origin/HEAD"): "refs/remotes/origin\n",
                 ("remote", "get-url", "--", "origin"): "https://example.com/repo.git\n",
-                (*_LS_REMOTE_HARDENING, "origin", "HEAD"): "abc123\tHEAD\n",
+                (*_LS_REMOTE_HARDENING, "https://example.com/repo.git", "HEAD"): "abc123\tHEAD\n",
                 ("config", "init.defaultBranch"): "fallback\n",
             },
             "fallback",
@@ -399,6 +403,65 @@ def test_git_default_branch_blocks_untrusted_repo_config_execution(environment, 
     (promisor / ".git" / "refs" / "heads" / "main").write_text("1" * 40 + "\n")
     assert environment.from_string("{{ p | emptygit }}").render(p=promisor) == "False"
     assert not marker.exists()
+
+
+def test_git_default_branch_uses_global_config_but_ignores_repo_config(environment, tmp_path, monkeypatch):
+    """Global credential.helper and core.sshCommand are honored during ls-remote, while repo-local ones are ignored."""
+    global_cred_marker = tmp_path / "global-cred"
+    global_ssh_marker = tmp_path / "global-ssh"
+    repo_marker = tmp_path / "repo-pwned"
+
+    cred_script = tmp_path / "global-cred.sh"
+    cred_script.write_text(f"#!/bin/sh\ntouch {global_cred_marker}\nexit 1\n")
+    cred_script.chmod(0o755)
+    ssh_script = tmp_path / "global-ssh.sh"
+    ssh_script.write_text(f"#!/bin/sh\ntouch {global_ssh_marker}\nexit 1\n")
+    ssh_script.chmod(0o755)
+
+    global_cfg = tmp_path / "global.gitconfig"
+    global_cfg.write_text(f"[credential]\n\thelper = !{cred_script}\n[core]\n\tsshCommand = {ssh_script}\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_cfg))
+
+    repo = _init_repo(tmp_path / "repo")
+    _git(repo, "config", "credential.helper", f"!touch {repo_marker}")
+    _git(repo, "config", "core.sshCommand", f"touch {repo_marker}")
+    template = environment.from_string("{{ p | gitdefaultbranch }}")
+
+    # 1. HTTP 401 triggers global credential.helper, never repo-local credential.helper
+    class _AuthHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="test"')
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), _AuthHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        _git(repo, "remote", "add", "origin", f"http://127.0.0.1:{port}/repo.git")
+        assert template.render(p=repo) == "main"
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert global_cred_marker.exists()
+    assert not repo_marker.exists()
+
+    # 2. SSH remote triggers global core.sshCommand, never repo-local core.sshCommand
+    _git(repo, "remote", "set-url", "origin", "ssh://127.0.0.1/repo.git")
+    assert template.render(p=repo) == "main"
+    assert global_ssh_marker.exists()
+    assert not repo_marker.exists()
+
+    # 3. Relative local remote URL still resolves when called from a subdirectory
+    source = _init_repo(tmp_path / "rel-source", "trunk", commit=True)
+    _git(repo, "remote", "set-url", "origin", f"../{source.name}")
+    sub = repo / "sub"
+    sub.mkdir()
+    assert template.render(p=sub) == "trunk"
 
 
 def test_real_git_repository_layouts(environment, tmp_path):
