@@ -4,17 +4,22 @@ from pathlib import Path
 from subprocess import CalledProcessError, CompletedProcess, run
 from typing import TYPE_CHECKING
 
+from jinja2 import pass_context
 from jinja2.ext import Extension
 
 if TYPE_CHECKING:
     from jinja2.environment import Environment
+    from jinja2.runtime import Context
 
 
 def _normalize_str(str_output: str) -> str:
     return str_output.strip().lower()
 
 
-def _git_dir(git_path: str) -> bool:
+# Filters use pass_context because Jinja evaluates other filters on literal values once,
+# at compile time, which would freeze the repository state into the template.
+@pass_context
+def _git_dir(_context: Context, git_path: str) -> bool:
     opts: list[str] = ["rev-parse", "--show-toplevel"]
     git_root_dir: str | None = _run_git_command_at_path(git_path, opts)
     if git_root_dir:
@@ -25,20 +30,25 @@ def _git_dir(git_path: str) -> bool:
 
 def _parse_symbolic_ref(output: str) -> str:
     stripped = output.strip()
-    if stripped and "/" in stripped:
-        return stripped.split("/")[-1]
+    if stripped.startswith("refs/heads/"):
+        return stripped[len("refs/heads/") :]
+    if stripped.startswith("refs/remotes/"):
+        rest = stripped[len("refs/remotes/") :]
+        if "/" in rest:
+            return rest.split("/", 1)[1]
     return ""
 
 
 def _parse_ls_remote_symref(output: str) -> str:
+    prefix = "ref: refs/heads/"
     for line in output.splitlines():
-        if line.startswith("ref: refs/heads/"):
-            ref_path = line.split("\t")[0]
-            return ref_path.split("/")[-1]
+        if line.startswith(prefix):
+            return line[len(prefix) :].split("\t")[0]
     return ""
 
 
-def _git_default_branch(git_path: str) -> str:
+@pass_context
+def _git_default_branch(_context: Context, git_path: str) -> str:
     # Not a git repo → empty string
     if _run_git_command_at_path(git_path, ["rev-parse", "--is-inside-work-tree"]) is None:
         return ""
@@ -53,6 +63,12 @@ def _git_default_branch(git_path: str) -> str:
 
     # Try ls-remote for upstream, then origin (network, read-only)
     for remote in ("upstream", "origin"):
+        # Without a configured URL, ls-remote would treat the name as a local directory.
+        # `git remote get-url` handles both config and legacy `.git/remotes/<name>`,
+        # but echoes the remote name verbatim when only non-URL remote config exists.
+        url = _run_git_command_at_path(git_path, ["remote", "get-url", remote])
+        if not url or not url.strip() or url.strip() == remote:
+            continue
         result = _run_git_command_at_path(git_path, ["ls-remote", "--symref", remote, "HEAD"])
         if result:
             branch = _parse_ls_remote_symref(result)
@@ -68,7 +84,8 @@ def _git_default_branch(git_path: str) -> str:
     return "main"
 
 
-def _empty_git(git_path: str) -> bool:
+@pass_context
+def _empty_git(_context: Context, git_path: str) -> bool:
     opts: list[str] = ["rev-list", "--all", "--count"]
     num_commits: str | None = _run_git_command_at_path(git_path, opts)
 
@@ -81,10 +98,11 @@ def _empty_git(git_path: str) -> bool:
 
 
 def _run_git_command_at_path(git_path: str, git_opts: list[str]) -> str | None:
-    # Utilize Path() to sanitize the input and resolve to an absolute path
+    # Utilize Path() to sanitize the input and resolve to an absolute path.
+    # Missing paths raise OSError; symlink loops raise RuntimeError before Python 3.13.
     try:
-        git_path = str(Path(git_path).resolve())
-    except TypeError:
+        git_path = str(Path(git_path).resolve(strict=True))
+    except (TypeError, OSError, RuntimeError):
         return None
 
     try:
@@ -93,8 +111,9 @@ def _run_git_command_at_path(git_path: str, git_opts: list[str]) -> str | None:
             check=True,
             capture_output=True,
             encoding="utf-8",
+            errors="surrogateescape",
         )
-    except CalledProcessError:
+    except (CalledProcessError, OSError):
         return None
     else:
         return result.stdout
