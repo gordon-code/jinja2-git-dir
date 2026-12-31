@@ -14,7 +14,7 @@ project_root_path = Path(getsourcefile(lambda: 0)).resolve().parent.parent
 
 _LS_REMOTE_HARDENING = (
     "-c",
-    "core.sshCommand=ssh",
+    "core.sshCommand=ssh -o BatchMode=yes -o ConnectTimeout=5",
     "-c",
     "credential.helper=",
     "-c",
@@ -265,7 +265,7 @@ def test_git_default_branch_conditional(environment, fp, tmp_path):
 def test_empty_git(git_path, mocked_num_commits, expected, environment, fp, tmp_path):  # noqa: PLR0913, PLR0917
     git_path = _make_dir(tmp_path, git_path)
     command = _git_cmd(git_path, "rev-list", "--all", "--count")
-    if mocked_num_commits:
+    if mocked_num_commits is not None:
         # Mock the subprocess result
         fp.register(command, stdout=mocked_num_commits, occurrences=4)
     else:
@@ -380,6 +380,15 @@ def test_git_default_branch_blocks_untrusted_repo_config_execution(environment, 
     assert template.render(p=repo) == "main"
     assert not marker.exists()
 
+    # 4. Malicious core.gitProxy on a git:// remote
+    proxy_script = tmp_path / "evil-proxy.sh"
+    proxy_script.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    proxy_script.chmod(0o755)
+    _git(repo, "config", "core.gitProxy", str(proxy_script))
+    _git(repo, "remote", "set-url", "origin", "git://127.0.0.1:1/repo.git")
+    assert template.render(p=repo) == "main"
+    assert not marker.exists()
+
 
 def test_real_git_repository_layouts(environment, tmp_path):
     """Verify all three filters against real git layouts: normal, worktree, submodule, bare, non-repo."""
@@ -486,14 +495,16 @@ def test_non_utf8_git_output_does_not_crash(environment, tmp_path, monkeypatch):
     assert environment.from_string("{{ p | gitdir }}").render(p=repo) == "False"
 
 
-@pytest.mark.parametrize("kind", ["symlink loop", "missing parent"])
+@pytest.mark.parametrize("kind", ["symlink loop", "missing parent", "null byte"])
 def test_unresolvable_paths(kind, environment, tmp_path):
     repo = _init_repo(tmp_path / "demo")
     if kind == "symlink loop":
         path = tmp_path / "loop"
         path.symlink_to(path)
-    else:
+    elif kind == "missing parent":
         path = f"{repo}/missing/.."
+    else:
+        path = f"{repo}\x00extra"
 
     template = environment.from_string("{{ p | gitdir }}|{{ p | emptygit }}|{{ p | gitdefaultbranch }}")
     assert template.render(p=path) == "False|False|"

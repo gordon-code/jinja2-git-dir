@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from subprocess import DEVNULL, CalledProcessError, CompletedProcess, TimeoutExpired, run
+from subprocess import DEVNULL, PIPE, CalledProcessError, CompletedProcess, TimeoutExpired, run
 from typing import TYPE_CHECKING
 
 from jinja2 import pass_context
@@ -23,10 +23,10 @@ def _normalize_str(str_output: str) -> str:
 
 def _resolve_git_path(git_path: str) -> str | None:
     # Utilize Path() to sanitize the input and resolve to an absolute path.
-    # Missing paths raise OSError; symlink loops raise RuntimeError before Python 3.13.
+    # Missing paths raise OSError; NUL bytes raise ValueError; symlink loops raise RuntimeError before Python 3.13.
     try:
         return str(Path(git_path).resolve(strict=True))
-    except (TypeError, OSError, RuntimeError):
+    except (TypeError, ValueError, OSError, RuntimeError):
         return None
 
 
@@ -70,7 +70,7 @@ def _ls_remote_default_branch(resolved_path: str, remote: str) -> str:
         return ""
     opts = [
         "-c",
-        "core.sshCommand=ssh",
+        "core.sshCommand=ssh -o BatchMode=yes -o ConnectTimeout=5",
         "-c",
         "credential.helper=",
         "-c",
@@ -87,7 +87,13 @@ def _ls_remote_default_branch(resolved_path: str, remote: str) -> str:
     result = _run_git_command_at_path(
         resolved_path,
         opts,
-        env_overrides={"GIT_ALLOW_PROTOCOL": _ALLOWED_GIT_PROTOCOLS},
+        env_overrides={
+            "GIT_ALLOW_PROTOCOL": _ALLOWED_GIT_PROTOCOLS,
+            "GIT_PROXY_COMMAND": "",
+            "GIT_ASKPASS": "",
+            "SSH_ASKPASS": "",
+            "SSH_ASKPASS_REQUIRE": "never",
+        },
     )
     return _parse_ls_remote_symref(result) if result else ""
 
@@ -146,7 +152,8 @@ def _run_git_command_at_path(
         result: CompletedProcess[str] = run(  # noqa: S603
             ["git", "-C", resolved_path, "-c", "core.fsmonitor=false", *git_opts],  # noqa: S607
             check=True,
-            capture_output=True,
+            stdout=PIPE,
+            stderr=DEVNULL,
             stdin=DEVNULL,
             timeout=_GIT_TIMEOUT,
             encoding="utf-8",
