@@ -65,12 +65,12 @@ def _ls_remote_default_branch(resolved_path: str, remote: str) -> str:
     # `git remote get-url` handles both config and legacy `.git/remotes/<name>`,
     # but echoes the remote name verbatim when only non-URL remote config exists.
     raw_url = _run_git_command_at_path(resolved_path, ["remote", "get-url", "--", remote])
-    url = raw_url.strip() if raw_url else ""
-    if not url or url == remote:
+    url = raw_url.rstrip("\r\n") if raw_url else ""
+    if not url.strip() or url == remote:
         return ""
     # Relative remote URLs resolve from the worktree root (or bare repo dir).
     toplevel = _run_git_command_at_path(resolved_path, ["rev-parse", "--show-toplevel"])
-    ls_remote_dir = toplevel.strip() if toplevel else resolved_path
+    ls_remote_dir = toplevel.rstrip("\r\n") if toplevel else resolved_path
     # Pass the resolved URL with GIT_DIR=os.devnull so the repository's `.git/config`
     # is never read (blocking repo-controlled sshCommand, credential.helper, core.gitProxy,
     # uploadpack, etc.) while preserving the user's global and system git config.
