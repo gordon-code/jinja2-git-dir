@@ -1,13 +1,35 @@
+from __future__ import annotations
+
 import os
 import shutil
 import subprocess
 from inspect import getsourcefile
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 from jinja2 import Environment
 
 project_root_path = Path(getsourcefile(lambda: 0)).resolve().parent.parent
+
+_LS_REMOTE_HARDENING = (
+    "-c",
+    "core.sshCommand=ssh",
+    "-c",
+    "credential.helper=",
+    "-c",
+    "core.askPass=",
+    "-c",
+    "protocol.ext.allow=never",
+    "ls-remote",
+    "--symref",
+    "--upload-pack=git-upload-pack",
+    "--",
+)
+
+
+def _git_cmd(path: object, *args: str) -> list[object]:
+    return ["git", "-C", path, "-c", "core.fsmonitor=false", *args]
 
 
 @pytest.fixture
@@ -60,7 +82,7 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
     git_path = _make_dir(tmp_path, git_path)
     if mocked_toplevel_git_dir:
         mocked_toplevel_git_dir = f"{tmp_path}{mocked_toplevel_git_dir}"
-    command = ["git", "-C", git_path, "rev-parse", "--show-toplevel"]
+    command = _git_cmd(git_path, "rev-parse", "--show-toplevel")
     if mocked_toplevel_git_dir:
         # Mock the subprocess result
         fp.register(command, stdout=mocked_toplevel_git_dir, occurrences=4)
@@ -88,14 +110,8 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
         (
             "/git-dir",
             {
-                ("git", "-C", "/git-dir", "rev-parse", "--is-inside-work-tree"): "true",
-                (
-                    "git",
-                    "-C",
-                    "/git-dir",
-                    "symbolic-ref",
-                    "refs/remotes/upstream/HEAD",
-                ): "refs/remotes/upstream/develop",
+                ("rev-parse", "--is-inside-work-tree"): "true",
+                ("symbolic-ref", "refs/remotes/upstream/HEAD"): "refs/remotes/upstream/develop",
             },
             "develop",
         ),
@@ -103,8 +119,8 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
         (
             "/git-dir",
             {
-                ("git", "-C", "/git-dir", "rev-parse", "--is-inside-work-tree"): "true",
-                ("git", "-C", "/git-dir", "symbolic-ref", "refs/remotes/origin/HEAD"): "refs/remotes/origin/main\n",
+                ("rev-parse", "--is-inside-work-tree"): "true",
+                ("symbolic-ref", "refs/remotes/origin/HEAD"): "refs/remotes/origin/main\n",
             },
             "main",
         ),
@@ -112,17 +128,9 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
         (
             "/git-dir",
             {
-                ("git", "-C", "/git-dir", "rev-parse", "--is-inside-work-tree"): "true",
-                ("git", "-C", "/git-dir", "remote", "get-url", "upstream"): "https://example.com/repo.git\n",
-                (
-                    "git",
-                    "-C",
-                    "/git-dir",
-                    "ls-remote",
-                    "--symref",
-                    "upstream",
-                    "HEAD",
-                ): "ref: refs/heads/master\tHEAD\nabc123\tHEAD\n",
+                ("rev-parse", "--is-inside-work-tree"): "true",
+                ("remote", "get-url", "--", "upstream"): "https://example.com/repo.git\n",
+                (*_LS_REMOTE_HARDENING, "upstream", "HEAD"): "ref: refs/heads/master\tHEAD\nabc123\tHEAD\n",
             },
             "master",
         ),
@@ -130,17 +138,20 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
         (
             "/git-dir",
             {
-                ("git", "-C", "/git-dir", "rev-parse", "--is-inside-work-tree"): "true",
-                ("git", "-C", "/git-dir", "remote", "get-url", "origin"): "https://example.com/repo.git\n",
-                (
-                    "git",
-                    "-C",
-                    "/git-dir",
-                    "ls-remote",
-                    "--symref",
-                    "origin",
-                    "HEAD",
-                ): "ref: refs/heads/trunk\tHEAD\nabc123\tHEAD\n",
+                ("rev-parse", "--is-inside-work-tree"): "true",
+                ("remote", "get-url", "--", "origin"): "https://example.com/repo.git\n",
+                (*_LS_REMOTE_HARDENING, "origin", "HEAD"): "ref: refs/heads/trunk\tHEAD\nabc123\tHEAD\n",
+            },
+            "trunk",
+        ),
+        # Cascade level 4 fallthrough: upstream has URL, ls-remote upstream fails, origin answers
+        (
+            "/git-dir",
+            {
+                ("rev-parse", "--is-inside-work-tree"): "true",
+                ("remote", "get-url", "--", "upstream"): "https://example.com/up.git\n",
+                ("remote", "get-url", "--", "origin"): "https://example.com/fork.git\n",
+                (*_LS_REMOTE_HARDENING, "origin", "HEAD"): "ref: refs/heads/trunk\tHEAD\n",
             },
             "trunk",
         ),
@@ -148,8 +159,8 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
         (
             "/git-dir",
             {
-                ("git", "-C", "/git-dir", "rev-parse", "--is-inside-work-tree"): "true",
-                ("git", "-C", "/git-dir", "config", "init.defaultBranch"): "master\n",
+                ("rev-parse", "--is-inside-work-tree"): "true",
+                ("config", "init.defaultBranch"): "master\n",
             },
             "master",
         ),
@@ -157,7 +168,7 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
         (
             "/git-dir",
             {
-                ("git", "-C", "/git-dir", "rev-parse", "--is-inside-work-tree"): "true",
+                ("rev-parse", "--is-inside-work-tree"): "true",
             },
             "main",
         ),
@@ -165,15 +176,9 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
         (
             "/git-dir",
             {
-                ("git", "-C", "/git-dir", "rev-parse", "--is-inside-work-tree"): "true",
-                (
-                    "git",
-                    "-C",
-                    "/git-dir",
-                    "symbolic-ref",
-                    "refs/remotes/upstream/HEAD",
-                ): "refs/remotes/upstream/develop\n",
-                ("git", "-C", "/git-dir", "symbolic-ref", "refs/remotes/origin/HEAD"): "refs/remotes/origin/main\n",
+                ("rev-parse", "--is-inside-work-tree"): "true",
+                ("symbolic-ref", "refs/remotes/upstream/HEAD"): "refs/remotes/upstream/develop\n",
+                ("symbolic-ref", "refs/remotes/origin/HEAD"): "refs/remotes/origin/main\n",
             },
             "develop",
         ),
@@ -181,21 +186,35 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
         (
             "/git-dir",
             {
-                ("git", "-C", "/git-dir", "rev-parse", "--is-inside-work-tree"): "true",
-                ("git", "-C", "/git-dir", "remote", "get-url", "upstream"): "https://example.com/up.git\n",
-                ("git", "-C", "/git-dir", "remote", "get-url", "origin"): "https://example.com/fork.git\n",
-                (
-                    "git",
-                    "-C",
-                    "/git-dir",
-                    "ls-remote",
-                    "--symref",
-                    "upstream",
-                    "HEAD",
-                ): "ref: refs/heads/develop\tHEAD\n",
-                ("git", "-C", "/git-dir", "ls-remote", "--symref", "origin", "HEAD"): "ref: refs/heads/trunk\tHEAD\n",
+                ("rev-parse", "--is-inside-work-tree"): "true",
+                ("remote", "get-url", "--", "upstream"): "https://example.com/up.git\n",
+                ("remote", "get-url", "--", "origin"): "https://example.com/fork.git\n",
+                (*_LS_REMOTE_HARDENING, "upstream", "HEAD"): "ref: refs/heads/develop\tHEAD\n",
+                (*_LS_REMOTE_HARDENING, "origin", "HEAD"): "ref: refs/heads/trunk\tHEAD\n",
             },
             "develop",
+        ),
+        # Unrecognized or empty symbolic-ref targets and detached ls-remote fall through cleanly
+        (
+            "/git-dir",
+            {
+                ("rev-parse", "--is-inside-work-tree"): "true",
+                ("symbolic-ref", "refs/remotes/upstream/HEAD"): "refs/tags/v1.0\n",
+                ("symbolic-ref", "refs/remotes/origin/HEAD"): "refs/remotes/origin\n",
+                ("remote", "get-url", "--", "origin"): "https://example.com/repo.git\n",
+                (*_LS_REMOTE_HARDENING, "origin", "HEAD"): "abc123\tHEAD\n",
+                ("config", "init.defaultBranch"): "fallback\n",
+            },
+            "fallback",
+        ),
+        (
+            "/git-dir",
+            {
+                ("rev-parse", "--is-inside-work-tree"): "true",
+                ("symbolic-ref", "refs/remotes/upstream/HEAD"): "refs/heads/\n",
+                ("symbolic-ref", "refs/remotes/origin/HEAD"): "refs/remotes/origin/\n",
+            },
+            "main",
         ),
         # Not a git repo → empty string
         ("/non-git-dir", {}, ""),
@@ -206,8 +225,8 @@ def test_git_dir(git_path, mocked_toplevel_git_dir, expected, environment, fp, t
 def test_git_default_branch(git_path, mock_commands, expected, environment, fp, tmp_path):  # noqa: PLR0913, PLR0917
     real_path = _make_dir(tmp_path, git_path)
     # Register mocked commands that should succeed
-    for cmd, stdout in mock_commands.items():
-        fp.register([real_path if arg == git_path else arg for arg in cmd], stdout=stdout)
+    for opts, stdout in mock_commands.items():
+        fp.register(_git_cmd(real_path, *opts), stdout=stdout)
 
     # Let unregistered commands fail (CalledProcessError)
     fp.allow_unregistered(allow=True)
@@ -221,7 +240,7 @@ def test_git_default_branch_conditional(environment, fp, tmp_path):
     git_path = _make_dir(tmp_path, "/git-dir")
     non_git_path = _make_dir(tmp_path, "/non-git-dir")
     fp.register(
-        ["git", "-C", git_path, "rev-parse", "--is-inside-work-tree"],
+        _git_cmd(git_path, "rev-parse", "--is-inside-work-tree"),
         stdout="true",
     )
     fp.allow_unregistered(allow=True)
@@ -245,7 +264,7 @@ def test_git_default_branch_conditional(environment, fp, tmp_path):
 )
 def test_empty_git(git_path, mocked_num_commits, expected, environment, fp, tmp_path):  # noqa: PLR0913, PLR0917
     git_path = _make_dir(tmp_path, git_path)
-    command = ["git", "-C", git_path, "rev-list", "--all", "--count"]
+    command = _git_cmd(git_path, "rev-list", "--all", "--count")
     if mocked_num_commits:
         # Mock the subprocess result
         fp.register(command, stdout=mocked_num_commits, occurrences=4)
@@ -284,7 +303,7 @@ def test_literal_paths_are_not_constant_folded(environment, tmp_path, monkeypatc
 
 @pytest.mark.parametrize("remote", ["upstream", "origin"])
 @pytest.mark.parametrize("fetched", [True, False], ids=["symbolic-ref", "ls-remote"])
-def test_default_branch_keeps_slashes(remote, fetched, environment, tmp_path):
+def test_git_default_branch_keeps_slashes(remote, fetched, environment, tmp_path):
     source = _init_repo(tmp_path / "source", "release/stable", commit=True)
     repo = _init_repo(tmp_path / "repo")
     _git(repo, "remote", "add", remote, str(source))
@@ -296,22 +315,15 @@ def test_default_branch_keeps_slashes(remote, fetched, environment, tmp_path):
 
 
 @pytest.mark.parametrize("remote", ["upstream", "origin"])
-def test_default_branch_accepts_remote_head_targeting_local_branch(remote, environment, tmp_path):
-    repo = _init_repo(tmp_path / "repo")
-    _git(repo, "symbolic-ref", f"refs/remotes/{remote}/HEAD", "refs/heads/release/stable")
-
-    assert environment.from_string("{{ p | gitdefaultbranch }}").render(p=repo) == "release/stable"
-
-
-@pytest.mark.parametrize("remote", ["upstream", "origin"])
 @pytest.mark.parametrize(
     ("target", "expected"),
     [
+        ("refs/heads/release/stable", "release/stable"),
         ("refs/remotes/vendor/trunk", "trunk"),
         ("refs/remotes/vendor/release/stable", "release/stable"),
     ],
 )
-def test_default_branch_accepts_custom_fetch_refspec(remote, target, expected, environment, tmp_path):
+def test_git_default_branch_accepts_symbolic_ref_targets(remote, target, expected, environment, tmp_path):
     repo = _init_repo(tmp_path / "repo")
     _git(repo, "symbolic-ref", f"refs/remotes/{remote}/HEAD", target)
 
@@ -319,7 +331,7 @@ def test_default_branch_accepts_custom_fetch_refspec(remote, target, expected, e
 
 
 @pytest.mark.parametrize("remote", ["upstream", "origin"])
-def test_default_branch_supports_legacy_remotes_file(remote, environment, tmp_path):
+def test_git_default_branch_supports_legacy_remotes_file(remote, environment, tmp_path):
     source = _init_repo(tmp_path / "source", "trunk", commit=True)
     repo = _init_repo(tmp_path / "repo")
     remotes_dir = repo / ".git" / "remotes"
@@ -330,15 +342,43 @@ def test_default_branch_supports_legacy_remotes_file(remote, environment, tmp_pa
 
 
 @pytest.mark.parametrize("name", ["upstream", "origin"])
-@pytest.mark.parametrize("partial_config", [False, True])
-def test_default_branch_ignores_directory_named_like_remote(name, partial_config, environment, tmp_path):
+@pytest.mark.parametrize("config_mode", ["none", "partial", "whitespace_url"])
+def test_git_default_branch_ignores_directory_named_like_remote(name, config_mode, environment, tmp_path):
     repo = _init_repo(tmp_path / "repo")
     _init_repo(repo / name, "nested", commit=True)
-    if partial_config:
+    if config_mode == "partial":
         # `git remote` lists this remote, but ls-remote still falls back to the directory
         _git(repo, "config", f"remote.{name}.prune", "true")
+    elif config_mode == "whitespace_url":
+        _git(repo, "config", f"remote.{name}.url", "   ")
 
     assert environment.from_string("{{ p | gitdefaultbranch }}").render(p=repo) == "main"
+
+
+def test_git_default_branch_blocks_untrusted_repo_config_execution(environment, tmp_path):
+    """Untrusted .git/config settings must not execute arbitrary commands during ls-remote."""
+    source = _init_repo(tmp_path / "source", "trunk", commit=True)
+    repo = _init_repo(tmp_path / "repo")
+    marker = tmp_path / "pwned"
+    template = environment.from_string("{{ p | gitdefaultbranch }}")
+
+    # 1. Malicious remote.origin.uploadpack on a local remote
+    _git(repo, "remote", "add", "origin", str(source))
+    _git(repo, "config", "remote.origin.uploadpack", f"touch {marker}")
+    assert template.render(p=repo) == "trunk"
+    assert not marker.exists()
+
+    # 2. Malicious protocol.ext.allow=always paired with ext:: URL
+    _git(repo, "config", "protocol.ext.allow", "always")
+    _git(repo, "remote", "set-url", "origin", f"ext::sh -c touch% {marker}")
+    assert template.render(p=repo) == "main"
+    assert not marker.exists()
+
+    # 3. Malicious core.sshCommand on an ssh:// remote
+    _git(repo, "config", "core.sshCommand", f"touch {marker}")
+    _git(repo, "remote", "set-url", "origin", "ssh://127.0.0.1:1/repo.git")
+    assert template.render(p=repo) == "main"
+    assert not marker.exists()
 
 
 def test_real_git_repository_layouts(environment, tmp_path):
@@ -387,16 +427,47 @@ def test_real_git_repository_layouts(environment, tmp_path):
     assert template.render(p=bare_full) == "False|False|main"
 
 
-@pytest.mark.parametrize("dirname", ["dir with spaces", 'dir "double" quotes', "dir 'single' quotes"])
-def test_paths_with_spaces_and_quotes(dirname, environment, tmp_path):
+@pytest.mark.parametrize("dirname", ["dir with spaces", 'dir "double" quotes', "dir 'single' quotes", "-repo"])
+def test_paths_with_special_names(dirname, environment, tmp_path, monkeypatch):
     repo = _init_repo(tmp_path / dirname, commit=True)
     template = environment.from_string("{{ p | gitdir }}|{{ p | emptygit }}|{{ p | gitdefaultbranch }}")
     assert template.render(p=repo) == "True|False|main"
+    # Relative leading-dash or special path must also resolve safely
+    monkeypatch.chdir(tmp_path)
+    assert template.render(p=dirname) == "True|False|main"
 
 
 def test_missing_git_binary(environment, tmp_path, monkeypatch):
     repo = _init_repo(tmp_path / "repo")
     monkeypatch.setenv("PATH", "")
+    template = environment.from_string("{{ p | gitdir }}|{{ p | emptygit }}|{{ p | gitdefaultbranch }}")
+    assert template.render(p=repo) == "False|False|"
+
+
+def test_dubious_ownership_fails_closed(environment, fp, tmp_path):
+    """Git's safe.directory refusal (exit 128) must fail closed for all filters."""
+    repo = _make_dir(tmp_path, "/foreign-repo")
+    err = "fatal: detected dubious ownership in repository"
+    for opts in (
+        ("rev-parse", "--show-toplevel"),
+        ("rev-list", "--all", "--count"),
+        ("rev-parse", "--is-inside-work-tree"),
+    ):
+        fp.register(_git_cmd(repo, *opts), returncode=128, stderr=err)
+
+    template = environment.from_string("{{ p | gitdir }}|{{ p | emptygit }}|{{ p | gitdefaultbranch }}")
+    assert template.render(p=repo) == "False|False|"
+
+
+def test_git_timeout_fails_closed(environment, tmp_path, monkeypatch):
+    """A timed-out git subprocess must fail closed instead of hanging or raising."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def _raise_timeout(*_args: object, **_kwargs: object) -> NoReturn:
+        raise subprocess.TimeoutExpired(cmd="git", timeout=10.0)
+
+    monkeypatch.setattr("jinja2_git_dir.run", _raise_timeout)
     template = environment.from_string("{{ p | gitdir }}|{{ p | emptygit }}|{{ p | gitdefaultbranch }}")
     assert template.render(p=repo) == "False|False|"
 
@@ -458,7 +529,7 @@ esac
     for name in ("bash", "grep"):
         (bin_dir / name).symlink_to(shutil.which(name))
 
-    def release(version) -> "tuple[subprocess.CompletedProcess[str], str]":
+    def release(version) -> tuple[subprocess.CompletedProcess[str], str]:
         log.write_text("")
         result = subprocess.run(  # noqa: S603
             [shutil.which("make"), "-f", str(project_root_path / "Makefile"), "release"],
