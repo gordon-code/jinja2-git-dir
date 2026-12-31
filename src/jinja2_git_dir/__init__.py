@@ -37,11 +37,8 @@ def _git_dir(_context: Context, git_path: str) -> bool:
     resolved = _resolve_git_path(git_path)
     if resolved is None:
         return False
-    git_root_dir: str | None = _run_git_command_at_path(resolved, ["rev-parse", "--show-toplevel"])
-    if git_root_dir:
-        return _normalize_str(git_root_dir) == _normalize_str(resolved)
-
-    return False
+    git_root_dir = _run_git_command_at_path(resolved, ["rev-parse", "--show-toplevel"])
+    return bool(git_root_dir and _normalize_str(git_root_dir) == _normalize_str(resolved))
 
 
 def _parse_symbolic_ref(output: str) -> str:
@@ -126,11 +123,12 @@ def _empty_git(_context: Context, git_path: str) -> bool:
     resolved = _resolve_git_path(git_path)
     if resolved is None:
         return False
-    num_commits: str | None = _run_git_command_at_path(resolved, ["rev-list", "--all", "--count"])
-
+    num_commits = _run_git_command_at_path(resolved, ["rev-list", "--all", "--count"])
+    if num_commits is None:
+        return False
     try:
-        return int(num_commits) == 0  # type: ignore[arg-type]
-    except (ValueError, TypeError):
+        return int(num_commits) == 0
+    except ValueError:
         return False
 
 
