@@ -389,6 +389,17 @@ def test_git_default_branch_blocks_untrusted_repo_config_execution(environment, 
     assert template.render(p=repo) == "main"
     assert not marker.exists()
 
+    # 5. Malicious partial-clone promisor remote triggered by `emptygit` (`rev-list`)
+    promisor = _init_repo(tmp_path / "promisor")
+    _git(promisor, "config", "core.repositoryFormatVersion", "1")
+    _git(promisor, "config", "extensions.partialClone", "origin")
+    _git(promisor, "config", "remote.origin.promisor", "true")
+    _git(promisor, "config", "remote.origin.url", str(source))
+    _git(promisor, "config", "remote.origin.uploadpack", f"touch {marker}")
+    (promisor / ".git" / "refs" / "heads" / "main").write_text("1" * 40 + "\n")
+    assert environment.from_string("{{ p | emptygit }}").render(p=promisor) == "False"
+    assert not marker.exists()
+
 
 def test_real_git_repository_layouts(environment, tmp_path):
     """Verify all three filters against real git layouts: normal, worktree, submodule, bare, non-repo."""

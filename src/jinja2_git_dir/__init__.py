@@ -144,7 +144,12 @@ def _run_git_command_at_path(
     *,
     env_overrides: dict[str, str] | None = None,
 ) -> str | None:
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    env = {
+        **os.environ,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_ALLOW_PROTOCOL": "",
+    }
     if env_overrides:
         env.update(env_overrides)
 
