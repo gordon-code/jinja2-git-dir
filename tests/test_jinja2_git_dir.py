@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import http.server
 import os
+import shlex
 import shutil
 import subprocess
 import threading
@@ -39,6 +40,8 @@ def isolated_git(monkeypatch, tmp_path):
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    for var in ("GIT_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "GIT_PROXY_COMMAND"):
+        monkeypatch.delenv(var, raising=False)
 
 
 def _make_dir(tmp_path, git_path) -> object:
@@ -412,19 +415,22 @@ def test_git_default_branch_uses_global_config_but_ignores_repo_config(environme
     repo_marker = tmp_path / "repo-pwned"
 
     cred_script = tmp_path / "global-cred.sh"
-    cred_script.write_text(f"#!/bin/sh\ntouch {global_cred_marker}\nexit 1\n")
+    cred_script.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(global_cred_marker))}\nexit 1\n")
     cred_script.chmod(0o755)
     ssh_script = tmp_path / "global-ssh.sh"
-    ssh_script.write_text(f"#!/bin/sh\ntouch {global_ssh_marker}\nexit 1\n")
+    ssh_script.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(global_ssh_marker))}\nexit 1\n")
     ssh_script.chmod(0o755)
 
     global_cfg = tmp_path / "global.gitconfig"
-    global_cfg.write_text(f"[credential]\n\thelper = !{cred_script}\n[core]\n\tsshCommand = {ssh_script}\n")
+    global_cfg.write_text(
+        f"[credential]\n\thelper = !{shlex.quote(str(cred_script))}\n"
+        f"[core]\n\tsshCommand = {shlex.quote(str(ssh_script))}\n",
+    )
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_cfg))
 
     repo = _init_repo(tmp_path / "repo")
-    _git(repo, "config", "credential.helper", f"!touch {repo_marker}")
-    _git(repo, "config", "core.sshCommand", f"touch {repo_marker}")
+    _git(repo, "config", "credential.helper", f"!touch {shlex.quote(str(repo_marker))}")
+    _git(repo, "config", "core.sshCommand", f"touch {shlex.quote(str(repo_marker))}")
     template = environment.from_string("{{ p | gitdefaultbranch }}")
 
     # 1. HTTP 401 triggers global credential.helper, never repo-local credential.helper
