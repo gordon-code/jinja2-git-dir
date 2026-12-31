@@ -4,6 +4,9 @@
 #
 # Lint targets auto-fix and fail if files were modified (for CI/hooks).
 
+# The release recipe uses Bash features (here-strings, `read -p`)
+SHELL := /usr/bin/env bash
+
 CURRENT_BRANCH := $(shell git branch --show-current)
 
 .PHONY: help
